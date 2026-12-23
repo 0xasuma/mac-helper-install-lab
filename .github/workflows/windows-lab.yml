@@ -1,0 +1,55 @@
+name: windows-lab
+on: workflow_dispatch
+jobs:
+  lab:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - name: Whoami
+        shell: pwsh
+        run: |
+          whoami
+          whoami /groups | Select-String -Pattern "S-1-5-32-544|High Mandatory"
+          [System.Environment]::OSVersion.VersionString
+
+      - name: Fetch published staging setup
+        shell: pwsh
+        run: |
+          $u="https://github.com/Aiseptor-core/ares-agent-releases/releases/download/latest-staging/Aiseptor.Setup.Staging.exe"
+          Invoke-WebRequest -Uri $u -OutFile "$env:TEMP\setup.exe"
+          Get-FileHash "$env:TEMP\setup.exe" -Algorithm SHA256 | Format-List
+          (Get-Item "$env:TEMP\setup.exe").Length
+
+      - name: Baseline inventory before install
+        shell: pwsh
+        run: |
+          Get-Service | Where-Object {$_.Name -match 'ares|aiseptor'} | Format-List Name,DisplayName,Status,PathName
+          Get-ScheduledTask | Where-Object {$_.TaskName -match 'ares|aiseptor'} | Format-List TaskName,TaskPath,State
+          Get-ChildItem "$env:ProgramData" -Directory -ErrorAction SilentlyContinue | Where-Object {$_.Name -match 'ares|aiseptor'} | Select-Object FullName
+
+      - name: Run installer quietly
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $p = Start-Process -FilePath "$env:TEMP\setup.exe" -ArgumentList "--quiet" -PassThru -Wait
+          "exit_code=$($p.ExitCode)"
+
+      - name: Post-install inventory
+        shell: pwsh
+        run: |
+          "=== services"
+          Get-CimInstance Win32_Service | Where-Object {$_.PathName -match 'ares|aiseptor'} | Select-Object Name,State,StartName,PathName | Format-List
+          "=== tasks"
+          Get-ScheduledTask | Where-Object {$_.TaskName -match 'ares|aiseptor'} | ForEach-Object { "$($_.TaskPath)$($_.TaskName) state=$($_.State)"; ($_ | Get-ScheduledTaskInfo).Actions | ForEach-Object { "   action: $($_.Execute) $($_.Arguments)" } }
+          "=== dirs"
+          Get-ChildItem "$env:ProgramData","$env:LOCALAPPDATA","$env:ProgramFiles" -Directory -ErrorAction SilentlyContinue | Where-Object {$_.Name -match 'ares|aiseptor'} | Select-Object FullName
+          "=== any ares binaries"
+          Get-ChildItem -Path "$env:ProgramData","$env:LOCALAPPDATA" -Recurse -Filter "*ares*" -ErrorAction SilentlyContinue | Select-Object -First 40 FullName,Length
+
+      - name: ACL check on installed paths
+        shell: pwsh
+        run: |
+          Get-ChildItem "$env:ProgramData","$env:LOCALAPPDATA" -Directory -ErrorAction SilentlyContinue | Where-Object {$_.Name -match 'ares|aiseptor'} | ForEach-Object {
+            "=== $($_.FullName)"
+            icacls $_.FullName
+          }
